@@ -2393,9 +2393,30 @@ function padLoop() {
     const [v, prm] = order[i].split(':'); go(v, prm || null);
   }
 }
+// A friendly name for a controller. Windows often reports a Bluetooth pad as "HID-compliant game controller", so the
+// maker and model IDs in the browser's description decide the name when they're known.
+const PAD_MODELS = {
+  '054c': { '05c4': 'PS4 controller', '09cc': 'PS4 controller', '0ba0': 'PS4 controller', '0ce6': 'PS5 controller', '0df2': 'PS5 DualSense Edge', '0268': 'PS3 controller' },
+  '057e': { '2009': 'Nintendo Switch Pro Controller', '2006': 'Joy-Con (L)', '2007': 'Joy-Con (R)' }
+};
+const PAD_MAKERS = { '045e': 'Xbox controller', '054c': 'PlayStation controller', '057e': 'Nintendo controller', '2dc8': '8BitDo controller',
+  '046d': 'Logitech controller', '0f0d': 'HORI controller', '0e6f': 'PDP controller', '24c6': 'PowerA controller', '20d6': 'PowerA controller',
+  '1532': 'Razer controller', '3537': 'GameSir controller', '0079': 'USB controller' };
+function padName(gp) {
+  const id = String(gp && gp.id || '');
+  const m = /Vendor:\s*([0-9a-f]{4})\s*Product:\s*([0-9a-f]{4})/i.exec(id);
+  const vid = m && m[1].toLowerCase(), pid = m && m[2].toLowerCase();
+  if (vid && PAD_MODELS[vid] && PAD_MODELS[vid][pid]) return PAD_MODELS[vid][pid];
+  const plain = id.replace(/\(.*\)/, '').trim();
+  if (vid === '045e') return /elite/i.test(plain) ? 'Xbox Elite controller' : 'Xbox controller';
+  if (/xinput/i.test(id) && (!plain || /hid|xinput|game controller/i.test(plain))) return 'Xbox controller';
+  if (plain && !/^(hid|usb)[- ]?(compliant )?(game ?pad|game controller|joystick)?$|hid-compliant|^wireless controller$/i.test(plain)) return plain;
+  if (/^wireless controller$/i.test(plain) && vid === '054c') return 'PlayStation controller';
+  return (vid && PAD_MAKERS[vid]) || (/hid/i.test(plain) ? 'Controller' : plain) || 'Controller';
+}
 window.addEventListener('gamepadconnected', (e) => {
   if (!set() || !set().gamepad) return;
-  const name = esc(e.gamepad.id.replace(/\(.*\)/, '').trim() || 'Controller');
+  const name = esc(padName(e.gamepad));
   toast(isWheel(e.gamepad) ? (set().wheel ? `Racing wheel connected: ${name}. Its D-pad and buttons work in EchoForge’s menus.` : `Racing wheel connected: ${name}. Set it up in Settings → Controller → Racing wheel to use it here and in games.`) : `Controller connected: ${name}`, 'ok');
 });
 
