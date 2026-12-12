@@ -28,6 +28,13 @@ function classify(ids) {
   return xinput ? 'xinput' : null;
 }
 
+// Every kind connected, Sony pads first (the order classify prefers).
+function kinds(ids) {
+  const out = [];
+  for (const id of ids) { const k = classify([id]); if (k && !out.includes(k)) out.push(k); }
+  return out.sort((a, b) => (a === 'xinput') - (b === 'xinput'));
+}
+
 const NAMES = { ds4: 'PS4 controller', dualsense: 'PS5 controller', xinput: 'Xbox-style controller' };
 
 function profile(kind) {
@@ -63,11 +70,13 @@ async function status(exe) {
   return { state: /^(Keyboard|Null)$/i.test(handler) ? 'keyboard' : 'set', handler };
 }
 
+// Controllers that are on right now. A paired Bluetooth controller keeps a BTHENUM entry while it's off; only its
+// HID entry means it's connected.
 function connected() {
   return new Promise(resolve => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       "Get-PnpDevice -PresentOnly -Class HIDClass -ErrorAction SilentlyContinue | ForEach-Object { $_.InstanceId }"],
-    { windowsHide: true, timeout: 15000 }, (err, out) => resolve(err ? [] : String(out).split(/\r?\n/).filter(Boolean)));
+    { windowsHide: true, timeout: 15000 }, (err, out) => resolve(err ? [] : String(out).split(/\r?\n/).filter(id => /^HID\\/i.test(id))));
   });
 }
 
@@ -85,6 +94,44 @@ async function setup(exe, { force = false, devices } = {}) {
   if (fs.existsSync(file)) { backup = file.replace(/\.yml$/i, `.before-echoforge-${Date.now()}.yml`); await fsp.copyFile(file, backup); }
   await fsp.writeFile(file, profile(kind));
   return { ok: true, kind, name: NAMES[kind], backup };
+}
+
+// Player 1's block in Default.yml: where it starts and ends, its handler and its button mapping.
+const HANDLER_KIND = { 'DualShock 4': 'ds4', DualSense: 'dualsense', XInput: 'xinput' };
+function player1(txt) {
+  const rows = txt.split(/\r?\n/), start = rows.findIndex(r => /^Player 1 Input:\s*$/.test(r));
+  if (start < 0) return null;
+  let end = start + 1; while (end < rows.length && (/^\s/.test(rows[end]) || !rows[end].trim())) end++;
+  const map = {}; let handler = '';
+  for (const r of rows.slice(start + 1, end)) {
+    const m = /^\s+([^:#]+):\s*"?([^"\r\n]*?)"?\s*$/.exec(r); if (!m) continue;
+    if (/^\s{2}\S/.test(r)) { if (m[1].trim() === 'Handler') handler = m[2]; else if (m[1].trim() === 'Device') map._device = m[2]; }
+    else map[m[1].trim()] = m[2];
+  }
+  return { rows, start, end, handler, map };
+}
+// True when player 1 still has the profile EchoForge writes for that controller, so nothing the user mapped is lost.
+function isStandard(p) {
+  const kind = HANDLER_KIND[p.handler]; if (!kind) return false;
+  const want = player1(profile(kind)).map;
+  return Object.keys(want).every(k => String(p.map[k]) === String(want[k]));
+}
+// Before a PS3 game: when player 1 has EchoForge's profile for a controller that isn't connected and another kind is,
+// player 1 switches to the connected one. Other players and anything the user changed stay as they are.
+async function follow(exe, { devices } = {}) {
+  const st = await status(exe);
+  if (st.state !== 'set') return { ok: true, changed: false };
+  const file = fileFor(exe), txt = await fsp.readFile(file, 'utf8'), p = player1(txt);
+  if (!p || !isStandard(p)) return { ok: true, changed: false };
+  const have = kinds(devices || await connected()), cur = HANDLER_KIND[p.handler];
+  if (!have.length || have.includes(cur)) return { ok: true, changed: false };
+  const kind = have[0], eol = txt.includes('\r\n') ? '\r\n' : '\n';
+  const block = profile(kind).split('\r\n').filter(l => l && !l.startsWith('#'));
+  const rows = [...p.rows]; rows.splice(p.start, p.end - p.start, ...block);
+  const backup = file.replace(/\.yml$/i, '.before-echoforge.yml');
+  if (!fs.existsSync(backup)) await fsp.copyFile(file, backup);
+  await fsp.writeFile(file, rows.join(eol).replace(/\s*$/, eol));
+  return { ok: true, changed: true, kind, name: NAMES[kind], from: NAMES[cur] };
 }
 
 // ---- PCSX2 (PS2) ----
@@ -173,7 +220,8 @@ async function pcsx2Setup(exe) {
 function register({ ipcMain }) {
   ipcMain.handle('pads:status', (_e, exe) => status(exe));
   ipcMain.handle('pads:setup', (_e, { exe, force }) => setup(exe, { force: !!force }).catch(e => ({ ok: false, error: e.message })));
+  ipcMain.handle('pads:follow', (_e, exe) => follow(exe).catch(e => ({ ok: false, error: e.message })));
   ipcMain.handle('pads:pcsx2', (_e, exe) => pcsx2Setup(exe).catch(e => ({ ok: false, error: e.message })));
 }
 
-module.exports = { register, classify, profile, status, setup, NAMES, pcsx2Fix, pcsx2Setup, pickBios };
+module.exports = { register, classify, kinds, connected, profile, status, setup, follow, NAMES, pcsx2Fix, pcsx2Setup, pickBios };

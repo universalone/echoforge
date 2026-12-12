@@ -694,6 +694,11 @@ async function play(gid) {
     const r = await window.ef.pads.setup({ exe: emuPath('rpcs3') });
     if (r.ok && r.kind) { toast(`Set up your ${esc(r.name)} for PS3 games.`, 'ok'); await checkBios('ps3'); }
   }
+  // Swapped controllers: RPCS3 follows the one that's on, when it still has EchoForge's profile for the other one.
+  if (g.console === 'ps3' && emuId === 'rpcs3' && set().padAutoSetup) {
+    const r = await window.ef.pads.follow(emuPath('rpcs3'));
+    if (r && r.changed) toast(`PS3 games now use your ${esc(r.name)}.`, 'ok');
+  }
   if (emuId === 'anyps5') toast(`Getting <b>${esc(tt(g))}</b> ready for AnyPS5. The first time, it’s ported to a Windows program, which can take a minute.`);
   blip('play');
   const res = c.launch === 'appx'

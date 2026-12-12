@@ -55,6 +55,30 @@ const MOUSE = 'HID\\VID_046D&PID_C52B&MI_02\\7&99';
   r = await pads.setup(exe, { devices: [DSENSE], force: true });
   check('switches to the controller when asked, keeping a backup', r.ok && r.kind === 'dualsense' && r.backup && fs.readFileSync(r.backup, 'utf8') === kb && /Handler: DualSense/.test(fs.readFileSync(cfg, 'utf8')));
 
+  // Following the connected controller before a PS3 game.
+  const XBOX_BT = 'HID\{00001812-0000-1000-8000-00805F9B34FB}&DEV&VID_045E&PID_0B13&REV_0509&14CB658D63BF&IG_00\A&131BC16C&0&0000';
+  check('a paired PS4 pad that is off is not connected', (await pads.connected()).every(id => /^HID\\/i.test(id)));
+  check('lists every kind connected, Sony first', JSON.stringify(pads.kinds([XBOX_BT, MOUSE, DS4_BT])) === '["ds4","xinput"]');
+  const others = 'Player 2 Input:\r\n  Handler: Null\r\n  Device: ""\r\n';
+  fs.writeFileSync(cfg, pads.profile('ds4').split('\r\n').filter(l => !l.startsWith('#')).join('\r\n') + others);
+  r = await pads.follow(exe, { devices: [XBOX_BT] });
+  let y = fs.readFileSync(cfg, 'utf8');
+  check('switches the PS4 profile to a connected Xbox pad', r.changed && r.kind === 'xinput' && /Handler: XInput\r\n  Device: "XInput Pad #1"/.test(y) && /Cross: A\r/.test(y));
+  check('keeps the other players', y.includes(others) && (y.match(/Player 1 Input:/g) || []).length === 1);
+  check('keeps a backup of the old profile', /Handler: DualShock 4/.test(fs.readFileSync(cfg.replace(/\.yml$/, '.before-echoforge.yml'), 'utf8')));
+  r = await pads.follow(exe, { devices: [XBOX_BT] });
+  check('does nothing when the connected pad is already set', !r.changed);
+  r = await pads.follow(exe, { devices: [XBOX_BT, DS4_BT] });
+  check('keeps the profile while its controller is still on', !r.changed);
+  r = await pads.follow(exe, { devices: [DS4_BT] });
+  check('switches back to the PS4 controller', r.changed && r.kind === 'ds4' && /Handler: DualShock 4/.test(fs.readFileSync(cfg, 'utf8')));
+  r = await pads.follow(exe, { devices: [MOUSE] });
+  check('leaves it alone with no controller on', !r.changed);
+  const custom = fs.readFileSync(cfg, 'utf8').replace('Cross: Cross', 'Cross: Square');
+  fs.writeFileSync(cfg, custom);
+  r = await pads.follow(exe, { devices: [XBOX_BT] });
+  check('never changes a mapping the user made', !r.changed && fs.readFileSync(cfg, 'utf8') === custom);
+
   fs.rmSync(T, { recursive: true, force: true });
   console.log(fails ? `${fails} FAILED` : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
