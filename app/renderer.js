@@ -42,7 +42,7 @@ const DEFAULTS = {
   sort: 'title', hideOffline: false, showHidden: false, scanDepth: 6, ignore: '', romRoot: 'D:\\ROMs', storageRoot: '', autoArt: true, autoAbout: true, splash: 'forge', splashFile: '', splashName: '', splashSize: 'hd', splashSizeV: 2, splashMin: 2.4, splashToEnd: true, splashSound: false, splashFit: 'cover', xboxUnityArt: false, gameTdbArt: false, serialArt: true,
   shareOn: false, shareCode: '', shareHost: '', shareRemoteCode: '', shareDest: '',
   inboxFolder: '', inboxRecycle: true, inboxAutoClean: true, inboxMinFree: 15,
-  dlAutoSwitch: false, dlSwitchAtGB: 100, dlTarget: 'D:\\Downloads', dlPrevFolder: '', dlSwitchedAt: 0, dlWarned: '', compatCheck: true, compatBadges: true, padAutoSetup: true,
+  dlAutoSwitch: false, dlSwitchAtGB: 100, dlTarget: 'D:\\Downloads', dlPrevFolder: '', dlSwitchedAt: 0, dlWarned: '', compatCheck: true, compatBadges: true, padAutoSetup: true, hueIp: '', hueKey: '', hueRoom: '', hueMode: 'sync', hueDim: 20, hueConsoleColors: false,
   emuUpdateCheck: true, emuUpdateLast: 0, appUpdateCheck: true, appUpdateLast: 0, appUpdateLater: '',
   backupRoot: '', backupAfterPlay: true, backupWeekly: true, backupKeep: 10, backupLast: 0,
   onLaunch: 'minimize', priority: 'above', ramGuard: true, playtime: true, confirmStop: true, gameMode: true, quitCombo: true, quitKey: 'Ctrl+Shift+Q', pauseMenu: true, pauseKey: 'Ctrl+Shift+P', pauseFreeze: true,
@@ -352,6 +352,48 @@ function wheelCalibHTML(w) {
   return `<div class="small" style="margin:2px 0 6px"><b>Calibrate</b> <span class="muted">· ${text}</span></div>
     <div class="row" style="margin-bottom:12px;flex-wrap:wrap">${apps.map(a => `<button class="btn sm primary" data-act="wheelSoftOpen" data-arg="${a.i}">Open ${esc(a.label)}</button>`).join('')}${b && !apps.length ? `<button class="btn sm" data-act="wheelSoftGet">Get ${esc(b.get)}</button>` : ''}<button class="btn sm ghost" data-act="wheelSoftWin" title="Game Controllers › your wheel › Properties › Settings › Calibrate">Windows calibration</button></div>`;
 }
+// ---------------- Philips Hue (app/hue.js) ----------------
+const hue = { rooms: [], areas: [], bridges: null, msg: '', busy: false, loaded: false, sync: null };
+const hueCfg = (extra = {}) => ({ ip: set().hueIp, key: set().hueKey, room: set().hueRoom, mode: set().hueMode, dim: set().hueDim, ...extra });
+const MAKER_HEX = { Sony: '#1f5bff', Microsoft: '#20c040', Nintendo: '#e60012' };
+const consoleHex = cid => { const c = byId(C, cid); return (c && MAKER_HEX[c.maker]) || '#ff6a1f'; };
+async function hueLoad() {
+  if (hue.busy) return; hue.busy = true; hue.msg = '';
+  if (hue.sync === null) hue.sync = await window.ef.hue.syncInstalled();
+  if (set().hueKey) {
+    const r = await window.ef.hue.info(hueCfg());
+    if (r.ok) { hue.rooms = r.rooms; hue.areas = r.areas; if (!set().hueRoom && r.rooms[0]) { set().hueRoom = r.rooms[0].id; save(); } }
+    else { hue.msg = r.error; if (r.unpaired) { set().hueKey = ''; save(); } }
+  } else if (!hue.bridges) hue.bridges = await window.ef.hue.find();
+  hue.busy = false; hue.loaded = true; if (route.view === 'settings') render();
+}
+function huePanelHTML() {
+  const s = set();
+  if (!hue.loaded) { hueLoad(); return '<div class="small muted">Looking for your Hue Bridge…</div>'; }
+  const msg = hue.msg ? `<div class="small" style="margin-top:8px;color:var(--bad,#ff6b6b)">${esc(hue.msg)}</div>` : '';
+  if (!s.hueKey) {
+    const b = (hue.bridges || [])[0];
+    if (!b) return `<div class="small muted">No Hue Bridge found on your network.</div><div class="row" style="margin-top:10px"><button class="btn sm" data-act="hueFind">Look again</button></div>${msg}`;
+    return `<div class="small">Found your Hue Bridge at <span class="mono">${esc(b.ip)}</span>. Press the round button on top of the bridge, then choose Pair within 30 seconds.</div>
+      <div class="row" style="margin-top:10px"><button class="btn sm primary" data-act="huePair" data-arg="${esc(b.ip)}">Pair</button></div>${msg}`;
+  }
+  const areas = hue.areas.length ? hue.areas.map(a => esc(a.name)).join(', ') : 'none yet';
+  return `<div class="small">Paired with the Hue Bridge at <span class="mono">${esc(s.hueIp)}</span>.</div>
+    <div class="row" style="margin-top:10px;gap:10px;flex-wrap:wrap"><label class="small">Room <select class="input" data-set="hueRoom">${hue.rooms.map(r => `<option value="${esc(r.id)}" ${String(s.hueRoom) === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+      <button class="btn sm" data-act="hueTest">Try it for 10 seconds</button><button class="btn sm ghost" data-act="hueUnpair">Unpair</button></div>
+    <div class="small muted" style="margin-top:8px">Hue Sync: ${hue.sync ? 'installed' : 'not installed (games will dim the room instead)'}. Entertainment areas: ${areas}.${hue.sync ? ' In Hue Sync, choose your area and turn on “Start light sync automatically” so it syncs as soon as EchoForge opens it.' : ''}</div>${msg}`;
+}
+async function hueGameStart(g) {
+  if (!set().hueKey || set().hueMode === 'off') return;
+  const r = await window.ef.hue.gameStart(hueCfg({ hex: consoleHex(g.console) }));
+  if (r && !r.ok) toast(`Lights: ${esc(r.error)}`, 'bad');
+}
+async function hueGameEnd() {
+  if (!set().hueKey || !(await window.ef.hue.pending())) return;
+  const r = await window.ef.hue.gameEnd(hueCfg());
+  if (r && !r.ok) toast(`Lights: ${esc(r.error)}`, 'bad');
+}
+
 function wheelPanelHTML() {
   const w = set().wheel;
   if (wheelCal) {
@@ -694,6 +736,7 @@ async function play(gid) {
     const r = await window.ef.pads.setup({ exe: emuPath('rpcs3') });
     if (r.ok && r.kind) { toast(`Set up your ${esc(r.name)} for PS3 games.`, 'ok'); await checkBios('ps3'); }
   }
+  await hueGameStart(g);
   // Swapped controllers: RPCS3 follows the one that's on, when it still has EchoForge's profile for the other one.
   if (g.console === 'ps3' && emuId === 'rpcs3' && set().padAutoSetup) {
     const r = await window.ef.pads.follow(emuPath('rpcs3'));
@@ -707,6 +750,7 @@ async function play(gid) {
       // Wheel games: SDL 3.4's raw GameInput hides DirectInput wheels (like the Moza R5) from RPCS3, so it's turned off.
       // Xbox 360: the wheel is handed to Xenia as an Xbox controller through an SDL controller mapping.
       env: !set().wheel || !wheelOn(g) ? undefined : WHEEL_PAD_CONSOLES.includes(g.console) ? (await window.ef.wheels.padEnv({ profile: set().wheel })) || undefined : WG.connected(g.console) ? { SDL_JOYSTICK_GAMEINPUT_RAW: '0' } : undefined, onLaunch: set().onLaunch, priority: set().priority, quitCombo: set().quitCombo, quitKey: set().quitKey, pauseMenu: set().pauseMenu, pauseKey: set().pauseKey, pauseFreeze: set().pauseFreeze, gameScreen: set().gameScreen !== false, title: tt(g), emuId });
+  if (!res.ok) hueGameEnd(); // the game didn't start: the lights go back
   if (res.needsInstall) { blip('err'); return modal(`<h3>${esc(tt(g))} needs installing first</h3><p class="muted">${esc(res.error)}</p><div class="foot"><button class="btn ghost" data-act="close">Close</button><button class="btn primary" data-act="go" data-arg="guide">Open the Guide</button></div>`); }
   if (!res.ok) { blip('err'); return modal(`<h3>Couldn’t start the game</h3><div class="issue">${esc(res.error)}</div><div class="foot"><button class="btn ghost" data-act="close">Close</button><button class="btn primary" data-act="go" data-arg="emulators">Check emulator</button></div>`); }
   running = { gid: g.id, started: Date.now() };
@@ -722,7 +766,7 @@ function fixModal(c, issues) {
 }
 window.ef.onGameQuitting(({ gameId }) => { const g = game(gameId); $('#npText').textContent = `Closing ${g ? g.title : 'the game'}…`; toast(`Closing <b>${esc(g ? g.title : 'the game')}</b> so it can save…`); });
 window.ef.onGameExit(({ gameId, seconds, error }) => {
-  const g = game(gameId); running = null;
+  const g = game(gameId); running = null; hueGameEnd();
   document.body.classList.remove('playing'); $('#np').classList.remove('on');
   if (g) { if (set().playtime) g.playtime = (g.playtime || 0) + seconds; g.lastPlayed = Date.now(); save(); }
   if (g && !error && set().backupAfterPlay) backupSaves([g.emu || cc(g.console).emulator], 'after playing ' + g.title, true);
@@ -1574,6 +1618,12 @@ const SETTINGS = [
     ['_wheel', 'Racing wheel', 'Use a steering wheel and pedals in PS3 and PS2 racing games that support wheels.', 'wheel'],
     ['wheelPcsx2Index', 'Wheel number in PCSX2', 'PCSX2 numbers controllers from 0. With one controller plus the wheel, the wheel is usually 1. If the wheel does nothing in PS2 games, try another number.', 'select', [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3']]]
   ] },
+  { id: 'lights', name: 'Lights', rows: [
+    ['_hue', 'Philips Hue', 'EchoForge controls your lights over your home network. Only finding the bridge goes online: it asks Philips’ lookup service (discovery.meethue.com) for its address.', 'hue'],
+    ['hueMode', 'When a game starts', 'Your lights go back to how they were when the game ends. If Hue Sync is already open, EchoForge leaves it and the lights alone.', 'select', [['sync', 'Match the screen with Hue Sync'], ['dim', 'Dim the room'], ['color', 'The console’s color'], ['off', 'Leave the lights alone']]],
+    ['hueDim', 'Brightness for dim and console colors (%)', '', 'range', [5, 100, 5]],
+    ['hueConsoleColors', 'Console colors while browsing', 'The room takes on each console’s color when you open it in EchoForge: blue for PlayStation, green for Xbox, red for Nintendo.', 'toggle']
+  ] },
   { id: 'sound', name: 'Sound', rows: [
     ['sounds', 'Interface sounds', '', 'toggle'],
     ['volume', 'Volume', '', 'range', [0, 100, 5]]
@@ -1627,6 +1677,7 @@ V.settings = () => {
     if (type === 'homeeditor') return homeEditorHTML();
     if (type === 'splash') return splashHTML(s);
     if (type === 'wheel') return wheelPanelHTML();
+    if (type === 'hue') return huePanelHTML();
     if (type === 'button') return `<button class="btn" data-act="${k}">${esc(opt)}</button>`;
     if (type === 'danger') return `<button class="btn danger" data-act="${k}">${esc(opt)}</button>`;
     return '';
@@ -1639,7 +1690,7 @@ V.settings = () => {
     <div class="row">${appUp.info && appUp.info.ok && appUp.info.update ? `<button class="btn sm primary" data-act="appUpdate" ${appUp.busy ? 'disabled' : ''}>${appUp.busy ? `Downloading ${appUp.pct}%` : `Update to ${esc(appUp.info.latest.version)}`}</button>` : ''}<button class="btn sm" data-act="appUpCheck" ${appUp.busy ? 'disabled' : ''}>Check for updates</button><button class="btn sm" data-act="openData">Open data folder</button></div></div></div>`;
   return `<div class="view"><h1 class="h1">Settings</h1><p class="sub">Every change saves instantly.</p>
     <div class="setwrap"><div class="setnav">${SETTINGS.map(x => `<button class="${x.id === setTab ? 'on' : ''}" data-act="stab" data-arg="${x.id}">${esc(x.name)}</button>`).join('')}</div>
-    <div class="panel">${setTab === 'about' ? about : sec.rows.map(r => { const help = r[0] === '_dlBack' ? dlHelp() : r[2]; return `<div class="setrow${r[3] === 'skins' || r[3] === 'homeeditor' || r[3] === 'wheel' || r[3] === 'splash' ? ' col' : ''}"><div class="lbl"><b>${esc(r[1])}</b>${help ? `<span>${esc(help)}</span>` : ''}</div>${ctl(r)}</div>`; }).join('')}</div></div></div>`;
+    <div class="panel">${setTab === 'about' ? about : sec.rows.map(r => { const help = r[0] === '_dlBack' ? dlHelp() : r[2]; return `<div class="setrow${r[3] === 'skins' || r[3] === 'homeeditor' || r[3] === 'wheel' || r[3] === 'hue' || r[3] === 'splash' ? ' col' : ''}"><div class="lbl"><b>${esc(r[1])}</b>${help ? `<span>${esc(help)}</span>` : ''}</div>${ctl(r)}</div>`; }).join('')}</div></div></div>`;
 };
 
 // ---------------- game details ----------------
@@ -1928,6 +1979,22 @@ const ACT = {
     ACT.homeSaveNew();
   },
   wheelSetup: () => wheelStart('redo'),
+  hueFind: () => { hue.bridges = null; hue.loaded = false; render(); },
+  huePair: async (ip) => {
+    hue.msg = ''; const r = await window.ef.hue.pair({ ip });
+    if (r.ok) { set().hueIp = ip; set().hueKey = r.key; set().hueRoom = ''; save(); hue.loaded = false; toast('Paired with your Hue Bridge.', 'ok'); }
+    else hue.msg = r.error;
+    render();
+  },
+  hueUnpair: () => { set().hueKey = ''; set().hueIp = ''; set().hueRoom = ''; save(); hue.loaded = false; hue.bridges = null; render(); },
+  hueTest: async () => {
+    if (await window.ef.hue.pending()) return toast('A game is using the lights right now.');
+    const r = await window.ef.hue.gameStart(hueCfg({ hex: '#ff6a1f', mode: set().hueMode === 'sync' || set().hueMode === 'off' ? 'dim' : set().hueMode }));
+    if (!r.ok) return toast(`Lights: ${esc(r.error)}`, 'bad');
+    if (r.leftAlone) return toast('Hue Sync is already running the lights, so EchoForge leaves them alone. Close Hue Sync to try this.');
+    toast(`Lights set the way a game would have them. They go back in 10 seconds.`, 'ok');
+    setTimeout(() => window.ef.hue.gameEnd(hueCfg({ token: r.token })).then(x => x && (x.restored && x.ok ? toast('Lights are back the way they were.', 'ok') : !x.ok && toast(`Lights: ${esc(x.error)}`, 'bad'))), 10000);
+  },
   wheelNew: () => wheelStart('new'),
   wheelUse: (id) => useWheel(id),
   sideMore: () => { set().sideMore = !set().sideMore; save(); renderSide(); },
@@ -2194,6 +2261,7 @@ document.addEventListener('change', async (ev) => {
     const k = el.dataset.set; const v = el.type === 'checkbox' ? el.checked : el.dataset.num !== undefined ? +el.value : el.value;
     set()[k] = v; save(); applyLook();
     if (k === 'launchAtLogin') window.ef.setLoginItem(v);
+    if (k.startsWith('hue')) render();
     if (k === 'disableGpu') toast('Restart EchoForge to apply.');
     if (k === 'inboxFolder') { window.ef.inbox.watch(inboxFolders()); refreshInbox(); }
     // A new cover source was turned on: look again now for the games it covers, rather than waiting a week.
@@ -2231,6 +2299,7 @@ function go(view, param = null) {
   dropOldImages();
   if (view === 'library' && !keepSeries) lib.series = ''; keepSeries = false;
   if (view !== route.view || param !== route.param) { if (view === 'console' && route.param !== param && consoleTab !== 'tuning') consoleTab = 'games'; }
+  if (view === 'console' && param !== route.param && set().hueConsoleColors && set().hueKey && !running) window.ef.hue.color({ cfg: hueCfg(), hex: consoleHex(param) });
   route = { view, param }; S.lastView = view === 'console' ? `console:${param}` : view; save();
   renderSide(); render(); $('#main').scrollTop = 0;
 }
@@ -2438,6 +2507,8 @@ window.addEventListener('gamepadconnected', (e) => {
   applyLook();
   appVersion = await window.ef.version();
   window.ef.win.onState(() => {});
+  // EchoForge closed during a game last time: put the lights back now.
+  if (!(await window.ef.runningGame())) hueGameEnd();
   st(35, 'Probing your hardware');
   try { hw = await window.ef.probe({ fast: true }); } catch {}
   st(60, 'Checking firmware');

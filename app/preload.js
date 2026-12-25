@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('ef', {
     onProgress: (fn) => ipcRenderer.on('inbox:progress', (_e, v) => fn(v))
   },
   downloads: { status: invoke('downloads:status'), check: invoke('downloads:check'), set: invoke('downloads:set') },
+  hue: { find: invoke('hue:find'), pair: invoke('hue:pair'), info: invoke('hue:info'), gameStart: invoke('hue:gameStart'), gameEnd: invoke('hue:gameEnd'), color: invoke('hue:color'), syncInstalled: invoke('hue:syncInstalled'), pending: invoke('hue:pending') },
   pads: { status: invoke('pads:status'), setup: invoke('pads:setup'), follow: invoke('pads:follow'), pcsx2: invoke('pads:pcsx2') },
   wheelSoft: { info: invoke('wheelsoft:info'), open: invoke('wheelsoft:open'), get: invoke('wheelsoft:get'), windows: invoke('wheelsoft:windows') },
   wheels: { rpcs3: invoke('wheel:rpcs3'), pcsx2: invoke('wheel:pcsx2'), padEnv: invoke('wheel:padEnv') },

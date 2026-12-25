@@ -35,9 +35,11 @@ let win = null;
 let running = null; // { child, gameId, started }
 
 if (process.env.EF_PROFILE) app.setPath('userData', process.env.EF_PROFILE); // isolated test profile
+const hue = require('./hue');
+let finishing = false, finished = false, reopen = false; // see will-quit below
 if (!app.requestSingleInstanceLock()) app.quit();
 // Opening EchoForge again brings this window forward (it's checked first: a window that's gone can't be shown).
-app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+app.on('second-instance', () => { if (finishing) { reopen = true; return; } if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 
 // Hardware acceleration can be turned off from Settings → Advanced (takes effect on restart).
 try {
@@ -175,6 +177,14 @@ app.whenReady().then(() => {
   });
 });
 app.on('window-all-closed', () => app.quit());
+// Closing EchoForge while the lights are still going back: finish that first, unseen, for up to 25 seconds. Opening
+// EchoForge again in the meantime starts it as soon as that's done.
+app.on('will-quit', e => {
+  if (finished || !hue.mustFinish()) return;
+  e.preventDefault(); if (finishing) return;
+  finishing = true;
+  hue.finish().finally(() => { finished = true; if (reopen) app.relaunch(); app.quit(); });
+});
 
 ipcMain.on('splash:status', (_e, msg) => { if (splash) splash.webContents.send('splash:status', msg); });
 
@@ -758,6 +768,7 @@ require('./share').register({ ipcMain, getWin: () => win, gameUnit });
 require('./emu-updates').register({ ipcMain, getWin: () => win });
 require('./app-updates').register({ ipcMain, app, getWin: () => win, isPlaying: () => !!running });
 require('./pads').register({ ipcMain });
+hue.register({ ipcMain, app });
 require('./wheelsoft').register({ ipcMain, shell });
 require('./retro-install').register({ ipcMain, getWin: () => win });
 pauseMenu.register({ ipcMain });
